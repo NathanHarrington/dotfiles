@@ -1,0 +1,33 @@
+[global]
+    follow = keyboard
+    origin = center
+    offset = (0, 0)
+    width = 800
+    height = (280, 280)
+    font = IBM Plex Mono 28
+    format = "<span size='xx-large' weight='bold'>%s</span>\n%b"
+    alignment = center
+    vertical_alignment = center
+    padding = 24
+    horizontal_padding = 32
+    frame_width = 2
+    corner_radius = 16
+    icon_position = off
+    progress_bar = false
+    notification_limit = 1
+    indicate_hidden = no
+    show_age_threshold = -1
+    idle_threshold = 0
+    mouse_left_click = close_current
+    mouse_middle_click = close_current
+    mouse_right_click = close_current
+
+[urgency_normal]
+    background = "#f10b14"
+    foreground = "#ffffff"
+    frame_color = "#ff6269"
+
+[timer_overlay]
+    appname = timer
+    fullscreen = show
+    history_ignore = yes
