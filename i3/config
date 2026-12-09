@@ -211,9 +211,9 @@ bindsym XF86KbdBrightnessDown exec --no-startup-id $HOME/projects/dotfiles/scrip
 
 
 bindsym $mod+Shift+t exec --no-startup-id /home/nharrington/projects/dotfiles/autokeyboard/timer.sh
-# These are slow to generate.
-bindsym Print exec --no-startup-id shutter --full --exit_after_capture
-bindsym $mod+Print exec --no-startup-id shutter --window --exit_after_capture
+# Keep Shutter running so it can serve the screenshot from the X11 clipboard.
+bindsym Print exec --no-startup-id shutter --full
+bindsym $mod+Print exec --no-startup-id shutter --window
 
 # Black background by default
 exec_always --no-startup-id xsetroot -solid "#000000"

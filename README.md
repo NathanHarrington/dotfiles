@@ -78,6 +78,15 @@ cp ~/projects/dotfiles/.gmrunrc ~/.gmrunrc
 cp -ra ~/projects/dotfiles/autostart ~/.config/
 cp -ra ~/projects/dotfiles/i3/config ~/.config/i3/config
 
+### Shutter screenshot setup
+Open Shutter → Edit → Preferences. Under Behavior, check “Start Shutter at login”,
+“Hide window on first launch”, and “Minimize to tray when closing main window”.
+Uncheck “Present main window after taking a screenshot”. Under Main → Save,
+select “Automatically copy screenshot to clipboard”, then close Preferences.
+
+Log out and back in to apply the i3 shortcuts and start Shutter in the background.
+Print Screen captures the desktop. Super+Print Screen lets you select a window.
+
 ### Alacritty configuration
 mkdir -p ~/.config/alacritty
 cp ~/projects/dotfiles/alacritty.toml ~/.config/alacritty/alacritty.toml
