@@ -93,6 +93,17 @@ Volume Up and Down adjust the local output by 1 percentage point and Mute
 toggles output mute. The same actions are available from the terminal as
 up, down, or mute arguments to ~/projects/dotfiles/scripts/local-volume.sh.
 
+### Timer popup
+Super+Shift+T starts the timer or shows the remaining time. Press it again
+while the countdown popup is visible to reset. After expiry, the shortcut
+dismisses the alert and starts a fresh countdown.
+
+Each countdown or expiry popup randomly picks from arrival, oblivion,
+lord-of-the-rings, edge-of-tomorrow, and ultron. To use a specific theme from a
+terminal, run `~/projects/dotfiles/autokeyboard/timer.sh arrival &`.
+Set DEFAULT_THEME in autokeyboard/timer_panel.py to pin the shortcut to a
+theme, or SECS in autokeyboard/timer.sh to change the duration.
+
 ### Shutter screenshot setup
 Open Shutter → Edit → Preferences. Under Behavior, check “Start Shutter at login”,
 “Hide window on first launch”, and “Minimize to tray when closing main window”.

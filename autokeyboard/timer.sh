@@ -4,4 +4,4 @@
 SECS=1200
 
 script_dir=$(dirname -- "$(readlink -f -- "$0")")
-exec /usr/bin/python3 "$script_dir/timer.py" "$SECS"
+exec /usr/bin/python3 "$script_dir/timer.py" "$SECS" "$@"
