@@ -159,7 +159,7 @@ class LocalMeterFrames:
             label(context, status, 280, 129, 12, 2, (1, 0.52, 0.41))
         elif volume > 100:
             label(context, 'BOOST', 280, 129, 12, 2, (1, 0.52, 0.41))
-        label(context, timestamp, 280, 181, 12, 1.4, WARM_WHITE)
+        label(context, timestamp, 280, 181, 18, 1.4, WARM_WHITE)
 
     def frame(self, level):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, self.width, self.height)

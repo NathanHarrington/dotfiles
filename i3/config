@@ -199,6 +199,9 @@ bindsym XF86AudioRaiseVolume exec --no-startup-id $HOME/projects/dotfiles/script
 bindsym XF86AudioLowerVolume exec --no-startup-id $HOME/projects/dotfiles/scripts/local-volume.sh down
 bindsym XF86AudioMute exec --no-startup-id $HOME/projects/dotfiles/scripts/local-volume.sh mute
 
+# Toggle the default microphone independently of speaker mute.
+bindsym XF86AudioMicMute exec --no-startup-id pactl set-source-mute @DEFAULT_SOURCE@ toggle
+
 # Use brightnessctl to adjust backlight.
 bindsym XF86MonBrightnessUp exec --no-startup-id brightnessctl set 5%+ && $refresh_i3status
 bindsym XF86MonBrightnessDown exec --no-startup-id brightnessctl set 5%- && $refresh_i3status

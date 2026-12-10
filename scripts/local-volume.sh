@@ -7,15 +7,6 @@ usage() {
     printf '\nAdjust the local default audio output by 1%% or toggle mute.\n'
 }
 
-volume_osd_ready() {
-    IFS= read -r osd_address 2>/dev/null < "$address_file" || return 1
-    [[ $osd_address == unix:* ]] || return 1
-    [[ $(gdbus call --address "$osd_address" \
-        --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-        --method org.freedesktop.DBus.NameHasOwner org.freedesktop.Notifications \
-        2>/dev/null) == '(true,)' ]]
-}
-
 if [[ $# -ne 1 ]]; then
     usage >&2
     exit 2
@@ -29,9 +20,13 @@ case "$1" in
     *) usage >&2; exit 2 ;;
 esac
 
-# Keep each adjustment and its readback together during key repeat.
+# Keep each adjustment, readback, and popup update together during key repeat.
 umask 077
-state_dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dotfiles-local-volume-$UID"
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+if [[ ! -d $runtime_dir ]]; then
+    runtime_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+fi
+state_dir="$runtime_dir/dotfiles-local-volume"
 mkdir -p "$state_dir"
 exec 9>"$state_dir/lock"
 flock 9
@@ -71,7 +66,7 @@ python=python3
 if [[ -x /usr/bin/python3 ]]; then
     python=/usr/bin/python3
 fi
-for program in dunst dbus-run-session gdbus "$python"; do
+for program in dunst dbus-run-session "$python"; do
     if ! command -v "$program" >/dev/null 2>&1; then
         printf '%s\n' "$header"
         printf 'Volume popup needs %s installed locally.\n' "$program" >&2
@@ -80,29 +75,6 @@ for program in dunst dbus-run-session gdbus "$python"; do
 done
 
 script_dir="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
-osd_dir="$script_dir/local-volume"
-config="$osd_dir/dunstrc"
-address_file="$state_dir/dbus-address"
-
-# A private bus keeps the meter independent of desktop notifications.
-if ! volume_osd_ready; then
-    : > "$address_file"
-    dbus-run-session -- bash -c '
-        printf "%s\n" "$DBUS_SESSION_BUS_ADDRESS" > "$1"
-        exec dunst --config "$2"
-    ' volume-osd "$address_file" "$config" \
-        </dev/null >>"$state_dir/dunst.log" 2>&1 9>&- &
-    launcher_pid=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if volume_osd_ready; then break; fi
-        if ! kill -0 "$launcher_pid" 2>/dev/null; then break; fi
-        sleep 0.02
-    done
-    if ! volume_osd_ready; then
-        printf 'Cannot start the volume popup. See %s/dunst.log.\n' "$state_dir" >&2
-        exit 1
-    fi
+if ! "$python" "$script_dir/local-volume/osd.py" "$state_dir" "$volume" "$mute" "$1" 9>&-; then
+    printf '%s\n' "$header"
 fi
-
-DBUS_SESSION_BUS_ADDRESS="$osd_address" "$python" \
-    "$osd_dir/osd.py" "$config" "$state_dir" "$volume" "$mute" "$1"

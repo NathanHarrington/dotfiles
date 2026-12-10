@@ -2,12 +2,10 @@
 """Send confirmed levels to one persistent, smoothly animated Dunst meter."""
 
 import configparser
-import fcntl
-import json
+import hashlib
 import math
 import os
 from pathlib import Path
-import selectors
 import socket
 import subprocess
 import sys
@@ -17,6 +15,9 @@ import time
 FRAME_INTERVAL = 1 / 60
 ANIMATION_SECONDS = 0.16
 POPUP_SECONDS = 1
+IDLE_SECONDS = 300
+CONFIG = Path(__file__).with_name('dunstrc')
+NOTIFICATIONS = 'org.freedesktop.Notifications'
 
 
 class Motion:
@@ -41,15 +42,25 @@ class Motion:
 class Notifications:
     app_name = 'local-volume'
 
-    def __init__(self, address):
+    def __init__(self, dunst):
         import gi
         gi.require_version('Gdk', '3.0')
         from gi.repository import Gdk, Gio, GLib
         self.Gdk, self.Gio, self.GLib = Gdk, Gio, GLib
-        self.connection = Gio.DBusConnection.new_for_address_sync(
-            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
-            Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.id = 0
+
+        for _ in range(100):
+            ready, = self.connection.call_sync(
+                'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                'NameHasOwner', GLib.Variant('(s)', (NOTIFICATIONS,)), None,
+                Gio.DBusCallFlags.NONE, 1000, None).unpack()
+            if ready:
+                return
+            if dunst.poll() is not None:
+                break
+            time.sleep(0.02)
+        raise RuntimeError('Dunst did not start')
 
     def show(self, surface, header, body, timeout):
         GLib, Gio = self.GLib, self.Gio
@@ -68,126 +79,113 @@ class Notifications:
         hints = {
             'image-data': image,
             'transient': GLib.Variant('b', True),
-            'x-dunst-stack-tag': GLib.Variant('s', self.app_name),
-            'bgcolor': GLib.Variant('s', '#00000000'),
-            'frcolor': GLib.Variant('s', '#00000000'),
-            'fgcolor': GLib.Variant('s', '#f5f5f5ff'),
         }
         reply = self.connection.call_sync(
-            'org.freedesktop.Notifications', '/org/freedesktop/Notifications',
-            'org.freedesktop.Notifications', 'Notify',
+            NOTIFICATIONS, '/org/freedesktop/Notifications', NOTIFICATIONS, 'Notify',
             GLib.Variant('(susssasa{sv}i)', (
                 self.app_name, self.id, '', header, body, [], hints, timeout)),
-            GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NONE, 1000, None)
+            GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
         self.id = reply.unpack()[0]
 
 
-def serve(config_path, state_dir):
+def serve(endpoint, notifications):
     from meter import LocalMeterFrames
 
     config = configparser.ConfigParser(interpolation=None)
-    config.read(config_path)
-    endpoint = state_dir / 'meter.sock'
-    endpoint.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(str(endpoint))
-    listener.listen()
-    selector = selectors.DefaultSelector()
-    selector.register(listener, selectors.EVENT_READ)
+    config.read(CONFIG)
     motion = None
-    notifications = None
-    address = None
-    next_frame = None
+    animating = False
     hide_at = 0
-    try:
-        while True:
-            timeout = 300 if next_frame is None else max(0, next_frame - time.monotonic())
-            events = selector.select(timeout)
-            if not events and next_frame is None:
-                return  # No work or CPU use between bursts; retire after five minutes.
-            for _key, _mask in events:
-                with listener.accept()[0] as client:
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        endpoint.unlink(missing_ok=True)
+        listener.bind(str(endpoint))
+        try:
+            listener.listen()
+            while True:
+                listener.settimeout(FRAME_INTERVAL if animating else IDLE_SECONDS)
+                try:
+                    client, _ = listener.accept()
+                except TimeoutError:
+                    if not animating:
+                        return
+                    now = time.monotonic()
+                    notifications.show(frames.frame(motion.value(now)), header, frames.body,
+                                       max(1, math.ceil((hide_at - now) * 1000)))
+                    animating = motion.moving(now)
+                    continue
+
+                with client:
                     client.settimeout(1)
                     try:
                         with client.makefile('r') as incoming:
-                            request = json.loads(incoming.readline(65536))
-                        volume, mute, action = request['volume'], request['mute'], request['action']
-                        if request['address'] != address:
-                            notifications = Notifications(request['address'])
-                            address = request['address']
-                        frames = LocalMeterFrames(volume, mute, action, config['global'])
-                        header = f'Local Volume: {volume}%' + (' (Muted)' if mute == 'yes' else '')
-                        now = time.monotonic()
-                        if motion is None or now >= hide_at:
-                            # Show the confirmed level immediately on appearance;
-                            # animate subsequent presses from the visible bar.
-                            motion = Motion(max(0, min(100, volume)))
-                        motion.retarget(volume, now)
-                        hide_at = now + POPUP_SECONDS
-                        notifications.show(frames.frame(motion.value(now)), header, frames.body, 1000)
-                        next_frame = now + FRAME_INTERVAL if motion.moving(now) else None
-                        client.sendall(b'OK\n')
-                    except Exception as error:
-                        print(f'Cannot animate volume popup: {error}', file=sys.stderr, flush=True)
-                        next_frame = None
-                        client.sendall(f'ERROR: {error}\n'.encode())
-            now = time.monotonic()
-            if next_frame is not None and now >= next_frame:
-                try:
-                    notifications.show(frames.frame(motion.value(now)), header, frames.body,
-                                       max(1, math.ceil((hide_at - now) * 1000)))
-                    next_frame = now + FRAME_INTERVAL if motion.moving(now) else None
-                except Exception as error:
-                    print(f'Cannot animate volume popup: {error}', file=sys.stderr, flush=True)
-                    next_frame = None
-    finally:
-        selector.close()
-        listener.close()
-        endpoint.unlink(missing_ok=True)
+                            level, mute, action = incoming.readline(128).split()
+                        volume = int(level)
+                    except (OSError, ValueError):
+                        continue
+
+                    frames = LocalMeterFrames(volume, mute, action, config['global'])
+                    header = f'Local Volume: {volume}%' + (' (Muted)' if mute == 'yes' else '')
+                    now = time.monotonic()
+                    if motion is None or now >= hide_at:
+                        motion = Motion(max(0, min(100, volume)))
+                    motion.retarget(volume, now)
+                    hide_at = now + POPUP_SECONDS
+                    notifications.show(frames.frame(motion.value(now)), header, frames.body, 1000)
+                    animating = motion.moving(now)
+                    try:
+                        client.sendall(b'\n')
+                    except OSError:
+                        pass  # A disconnected caller does not affect the meter.
+        finally:
+            endpoint.unlink(missing_ok=True)
 
 
-def send(config_path, state_dir, volume, mute, action):
-    request = json.dumps(dict(volume=volume, mute=mute, action=action,
-                              address=os.environ['DBUS_SESSION_BUS_ADDRESS'])).encode() + b'\n'
-    endpoint = str(state_dir / 'meter.sock')
-    # Also serialize standalone clients, so only one renderer can bind the socket.
-    with (state_dir / 'animation.lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.settimeout(3)
-        try:
-            client.connect(endpoint)
-        except (FileNotFoundError, ConnectionRefusedError):
-            with (state_dir / 'animation.log').open('a') as log:
-                process = subprocess.Popen(
-                    [sys.executable, str(Path(__file__).resolve()), '--serve',
-                     str(config_path), str(state_dir)],
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                    close_fds=True, start_new_session=True)
-            (state_dir / 'animation.pid').write_text(str(process.pid) + '\n')
-            deadline = time.monotonic() + 3
-            while True:
-                try:
-                    client.connect(endpoint)
-                    break
-                except (FileNotFoundError, ConnectionRefusedError):
-                    if process.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError(f'Cannot start volume animation; see {state_dir}/animation.log')
-                    time.sleep(0.01)
-        with client:
+def send(endpoint, request):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(3)
+            client.connect(str(endpoint))
             client.sendall(request)
-            reply = client.recv(65536).decode().strip()
-            if reply != 'OK':
-                raise RuntimeError(reply or 'Volume animation disconnected')
+            return client.recv(1) == b'\n'
+    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+        return False
+
+
+def show(state_dir, volume, mute, action):
+    # Each X display owns its popup, even when sharing a user session and audio output.
+    display_id = hashlib.sha256(os.fsencode(os.environ['DISPLAY'])).hexdigest()[:12]
+    endpoint = state_dir / f'{display_id}.sock'
+    request = f'{volume} {mute} {action}\n'.encode()
+    if send(endpoint, request):
+        return
+
+    # The private session keeps Dunst independent of desktop notifications and
+    # ends with the renderer. The shell serializes startup and requests.
+    log_path = endpoint.with_suffix('.log')
+    with log_path.open('w') as log:
+        process = subprocess.Popen(
+            ['dbus-run-session', '--', sys.executable, __file__, '--serve', str(endpoint)],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+    deadline = time.monotonic() + 3
+    while process.poll() is None and time.monotonic() < deadline:
+        if send(endpoint, request):
+            return
+        time.sleep(0.02)
+    raise RuntimeError(f'Volume popup did not start. See {log_path}')
 
 
 def main():
     if sys.argv[1:2] == ['--serve']:
-        _, _, config, state_dir = sys.argv
-        serve(Path(config), Path(state_dir))
+        with subprocess.Popen(['dunst', '--config', str(CONFIG)]) as dunst:
+            try:
+                serve(Path(sys.argv[2]), Notifications(dunst))
+            finally:
+                dunst.terminate()
     else:
-        _, config, state_dir, volume, mute, action = sys.argv
-        send(Path(config), Path(state_dir), int(volume), mute, action)
+        _, state_dir, volume, mute, action = sys.argv
+        show(Path(state_dir), volume, mute, action)
 
 
 if __name__ == '__main__':
