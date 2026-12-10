@@ -35,7 +35,7 @@ exec_always --no-startup-id xmodmap $HOME/.Xmodmap
 # https://wiki.archlinux.org/index.php/XDG_Autostart
 exec --no-startup-id dex-autostart --autostart --environment i3
 
-# Enable transparency for the volume OSD.
+# Enable transparency for the local volume popup.
 exec --no-startup-id picom --config /dev/null --backend xrender
 
 # xss-lock grabs a logind suspend inhibit lock and will use i3lock to lock the
@@ -194,12 +194,10 @@ bindsym $mod+r mode "resize"
 
 exec --no-startup-id parcellite --no-daemon --use-tray
 
-# Use pactl to adjust volume in PulseAudio.
-bindsym XF86AudioRaiseVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ +10% && $refresh_i3status && $HOME/projects/dotfiles/scripts/volume-notify.sh
-bindsym XF86AudioLowerVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ -10% && $refresh_i3status && $HOME/projects/dotfiles/scripts/volume-notify.sh
-bindsym XF86AudioMute exec --no-startup-id pactl set-sink-mute @DEFAULT_SINK@ toggle && $refresh_i3status && $HOME/projects/dotfiles/scripts/volume-notify.sh
-bindsym XF86AudioMicMute exec --no-startup-id pactl set-source-mute @DEFAULT_SOURCE@ toggle && $refresh_i3status
-bindsym XF86MicMute exec --no-startup-id pactl set-source-mute @DEFAULT_SOURCE@ toggle && $refresh_i3status
+# Adjust the local default audio output and show the volume meter.
+bindsym XF86AudioRaiseVolume exec --no-startup-id $HOME/projects/dotfiles/scripts/local-volume.sh up
+bindsym XF86AudioLowerVolume exec --no-startup-id $HOME/projects/dotfiles/scripts/local-volume.sh down
+bindsym XF86AudioMute exec --no-startup-id $HOME/projects/dotfiles/scripts/local-volume.sh mute
 
 # Use brightnessctl to adjust backlight.
 bindsym XF86MonBrightnessUp exec --no-startup-id brightnessctl set 5%+ && $refresh_i3status
@@ -217,10 +215,6 @@ bindsym $mod+Print exec --no-startup-id shutter --window
 
 # Black background by default
 exec_always --no-startup-id xsetroot -solid "#000000"
-
-bindsym Ctrl+XF86AudioRaiseVolume exec --no-startup-id $HOME/projects/DoABarrellRoll/remote_volume.sh up
-bindsym Ctrl+XF86AudioLowerVolume exec --no-startup-id $HOME/projects/DoABarrellRoll/remote_volume.sh down
-bindsym Ctrl+XF86AudioMute exec --no-startup-id $HOME/projects/DoABarrellRoll/remote_volume.sh mute
 
 # Remote bass; Keychron Fn+Home/End also send Home/End.
 bindsym Ctrl+Mod1+Home exec --no-startup-id $HOME/projects/DoABarrellRoll/remote_bass.sh up

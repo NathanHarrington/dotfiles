@@ -74,9 +74,37 @@ Clone from: https://github.com/wdlkmpx/gmrun
 ./configure && sudo make install
 cp ~/projects/dotfiles/.gmrunrc ~/.gmrunrc
 
-# Copy startup configurations configurations
+# Copy startup configurations into your user config directory.
 cp -ra ~/projects/dotfiles/autostart ~/.config/
-cp -ra ~/projects/dotfiles/i3/config ~/.config/i3/config
+
+### i3 and local volume keys
+Install the Fedora packages for pactl and the animated Dunst popup. The audio
+commands use the desktop's PulseAudio-compatible service (PipeWire on Fedora).
+
+    sudo dnf install pulseaudio-utils util-linux dunst dbus-daemon glib2 \
+        python3 python3-cairo python3-gobject gtk3 picom ibm-plex-mono-fonts
+
+Keep the checkout at ~/projects/dotfiles so the i3 bindings can find
+scripts/local-volume.sh and its renderer and Dunst config in scripts/local-volume/.
+Validate the repo config and install it for your user from your i3 session.
+
+    i3 -C -c ~/projects/dotfiles/i3/config &&
+        install -D -m 644 ~/projects/dotfiles/i3/config ~/.config/i3/config &&
+        i3-msg reload
+
+On first setup, log out and back in so i3 starts Picom for popup transparency.
+The volume up and down keys adjust the local default output by 1 percentage
+point. The mute key toggles output mute. Hold Fn if your keyboard requires it.
+Each press updates the centered meter, which closes about a second after the
+last press. You can also run the same controls from the terminal.
+
+    ~/projects/dotfiles/scripts/local-volume.sh up
+    ~/projects/dotfiles/scripts/local-volume.sh down
+    ~/projects/dotfiles/scripts/local-volume.sh mute
+
+Without an X display the script prints the resulting volume and mute state.
+Dunst and renderer logs are in $XDG_RUNTIME_DIR/dotfiles-local-volume-$UID/
+(under $TMPDIR or /tmp when XDG_RUNTIME_DIR is unset).
 
 ### Shutter screenshot setup
 Open Shutter → Edit → Preferences. Under Behavior, check “Start Shutter at login”,
@@ -450,9 +478,7 @@ sudo reboot
 
    dnf install xautolock
 
-   Copy the i3 config as described earlier:
-
-   cp -ra ~/projects/dotfiles/i3/config ~/.config/i3/config
+   Install and reload the user config as described in "i3 and local volume keys".
 
    The config starts:
 
