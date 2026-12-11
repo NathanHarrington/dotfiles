@@ -30,7 +30,7 @@ import time
 import uuid as uuid_module
 
 
-VERSION = "3.0"
+VERSION = "3.1"
 MARKER = "Managed by wifi_saved_password_recovery.py"
 NAME = "wifi-saved-password-recovery"
 SCRIPT = Path("/usr/local/libexec") / (NAME + ".py")
@@ -117,30 +117,35 @@ class NetworkManager:
             options.append("--show-secrets")
         return self.runner.run(options + list(args), timeout).stdout.rstrip("\n")
 
+    def fields(self, fields, *args):
+        output = self.query("--mode", "multiline", "-f", ",".join(fields), *args)
+        values = {}
+        for line in output.splitlines():
+            key, separator, value = line.partition(":")
+            if separator and key in fields:
+                values[key] = value
+        return values
+
     def snapshot(self):
-        values = self.query("-g", ",".join(DEVICE_FIELDS), "device", "show", self.interface).splitlines()
-        if len(values) != len(DEVICE_FIELDS):
+        values = self.fields(DEVICE_FIELDS, "device", "show", self.interface)
+        if any(not values.get(key) for key in DEVICE_FIELDS[:-1]):
             raise RecoveryError("Cannot determine Wi-Fi device state")
         try:
-            number = int(values[1].split()[0])
+            number = int(values["GENERAL.STATE"].split()[0])
         except (ValueError, IndexError):
             raise RecoveryError("Unrecognized Wi-Fi device state") from None
-        return {"type": values[0], "state": number, "autoconnect": values[2],
-                "uuid": None if blank(values[3]) else values[3].lower(),
+        profile_uuid = values.get("GENERAL.CON-UUID", "")
+        return {"type": values["GENERAL.TYPE"], "state": number,
+                "autoconnect": values["GENERAL.AUTOCONNECT"],
+                "uuid": None if blank(profile_uuid) else profile_uuid.lower(),
                 "radio": self.query("radio", "wifi")}
 
     def profile(self, profile_uuid):
         # Named fields preserve empty optional settings on open/hotel networks.
-        output = self.query("--mode", "multiline", "-f", ",".join(PROFILE_FIELDS),
-                            "connection", "show", "uuid", profile_uuid)
-        values = {key: "" for key in PROFILE_FIELDS}
-        for line in output.splitlines():
-            key, separator, value = line.partition(":")
-            if separator and key in values:
-                values[key] = value
-        if not values["connection.type"]:
+        values = self.fields(PROFILE_FIELDS, "connection", "show", "uuid", profile_uuid)
+        if not values.get("connection.type"):
             raise RecoveryError("Cannot determine saved profile settings")
-        return values
+        return {key: values.get(key, "") for key in PROFILE_FIELDS}
 
     def saved_wifi_profiles(self):
         listing = self.query("-f", "UUID,TYPE", "connection", "show")
