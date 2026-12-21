@@ -1,6 +1,6 @@
 [global]
     follow = keyboard
-    origin = center
+    origin = top-center
     offset = (0, 0)
     scale = 1
     width = 1120
