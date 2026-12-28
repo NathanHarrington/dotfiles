@@ -9,6 +9,12 @@ export PATH="$tmp:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 cat >"$tmp/codex" <<'EOF'
 #!/bin/sh
 if [ "$#" -gt 0 ]; then echo "$*"; exit; fi
+case "${PWD##*/}" in
+    autosave|failure|switched|conflict)
+        touch ../ready
+        read -r || exit 0
+        exit 1 ;;
+esac
 exec sleep 90
 EOF
 chmod +x "$tmp/codex"
@@ -61,4 +67,53 @@ test -f file
 git worktree move .worktrees/beta "$tmp/my repo-beta"
 "$cx" list | grep -F "$tmp/my repo-beta"
 "$cx" review beta | grep -Fx 'review --base refs/heads/main'
+
+launch() {
+    task="$PWD/.worktrees/$1"
+    "$cx" "$1"
+    for _ in {1..100}; do
+        if test -f .worktrees/ready; then
+            rm .worktrees/ready
+            return
+        fi
+        sleep .05
+    done
+    return 1
+}
+leave() {
+    server send-keys -t "project:$1" "$2"
+    for _ in {1..100}; do
+        if ! server list-windows -F '#{window_name}' | grep -Fxq "$1"; then return; fi
+        sleep .05
+    done
+    return 1
+}
+base=$(git rev-parse HEAD)
+launch autosave
+echo staged > "$task/new file"
+git -C "$task" add "new file"
+echo final > "$task/new file"
+rm "$task/file"
+touch "$task/cache" "$task/untracked"
+leave autosave C-d
+test "$(git show 'feature/autosave:new file')" = final
+test "$(git ls-tree --name-only feature/autosave)" = $'.gitignore\nnew file\nuntracked'
+test "$(git rev-parse HEAD)" = "$base"
+"$cx" review autosave | grep -Fx 'review --base refs/heads/main'
+launch autosave
+leave autosave C-d
+test "$(git rev-parse feature/autosave^)" = "$base"
+"$cx" finish autosave
+for name in failure switched conflict; do
+    launch "$name"
+    touch "$task/pending"
+    key=C-d
+    case "$name" in
+        failure) key=Enter ;;
+        switched) git -C "$task" switch -qc unexpected ;;
+        conflict) git -C "$task" rev-parse HEAD > "$(git -C "$task" rev-parse --absolute-git-dir)/MERGE_HEAD" ;;
+    esac
+    leave "$name" "$key"
+    test "$(git -C "$task" status --porcelain)" = '?? pending'
+done
 echo PASS
