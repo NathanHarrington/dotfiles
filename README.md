@@ -84,9 +84,16 @@ Keep the checkout at ~/projects/dotfiles so i3 can find the volume script.
     sudo dnf install pulseaudio-utils util-linux dunst dbus-daemon \
         python3 python3-cairo python3-gobject gtk3 picom ibm-plex-mono-fonts
 
-    i3 -C -c ~/projects/dotfiles/i3/config &&
+    install -D -m 755 ~/projects/dotfiles/scripts/i3-workspaces.py ~/.local/bin/i3-workspaces &&
+        i3 -C -c ~/projects/dotfiles/i3/config &&
         install -D -m 644 ~/projects/dotfiles/i3/config ~/.config/i3/config &&
-        i3-msg reload
+        i3-msg reload &&
+        i3-msg 'exec --no-startup-id flock -n $XDG_RUNTIME_DIR/i3-workspaces.lock $HOME/.local/bin/i3-workspaces'
+
+Hold Super to see the open workspaces centered along the bottom edge. The
+current workspace is highlighted in green. Press 1–9 or 0 (workspace 10)
+while holding Super to switch. Release Super to hide the strip. Windows
+keep their full height throughout.
 
 On first setup, log out and back in so i3 starts Picom for popup transparency.
 Volume Up and Down adjust the local output by 1 percentage point and Mute
