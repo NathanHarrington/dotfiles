@@ -8,7 +8,7 @@
   cx cleanup       Remove clean, merged, inactive task worktrees and branches
 
 Start tasks from the primary checkout. New tasks live in .worktrees/TASK.
-Commit your work and exit Codex before finishing. No command pushes changes.
+Exiting Codex successfully commits task changes locally. Nothing is pushed.
 """
 import json
 import os
@@ -95,6 +95,37 @@ def task_directory(root):
     return directory
 
 
+def commit_task(root, name, path):
+    if dict(tasks(root)).get(name, (None,))[0] != path:
+        raise RuntimeError("The task worktree or branch changed.")
+    if not dirty(path):
+        return
+    git_dir = Path(git(path, "rev-parse", "--absolute-git-dir"))
+    if any((git_dir / state).exists() for state in (
+            "MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD", "rebase-merge",
+            "rebase-apply", "sequencer", "BISECT_START")) or git(path, "ls-files", "-u"):
+        raise RuntimeError("Finish the pending Git operation first.")
+    git(path, "add", "-A")
+    if git(path, "diff", "--cached", "--name-only"):
+        print(git(path, "commit", "-m", "cx: " + name))
+    if dirty(path):
+        raise RuntimeError("Local changes remain after commit.")
+
+
+def run_task(root, name, codex):
+    path = Path.cwd()
+    result = subprocess.run([codex])
+    if result.returncode:
+        sys.exit(result.returncode)
+    try:
+        commit_task(root, name, path)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+        subprocess.run(["tmux", "display-message", "-d", "6000",
+                        f"cx: check {name} before review. Auto-commit failed."])
+        sys.exit(1)
+
+
 def start(root, name, task):
     if not os.getenv("TMUX"):
         sys.exit("Run cx TASK inside the project's tmux session.")
@@ -124,7 +155,8 @@ def start(root, name, task):
         git(root, "worktree", "add", "-b", "feature/" + name, path, "HEAD")
         marker = Path(git(path, "rev-parse", "--absolute-git-dir")) / "cx-base"
         marker.write_text(base + "\n")
-    subprocess.run(["tmux", "new-window", "-n", name, "-c", path, "env", codex],
+    subprocess.run(["tmux", "new-window", "-n", name, "-c", path,
+                    sys.executable, Path(__file__).resolve(), "--run-task", root, name, codex],
                    check=True)
 
 
@@ -171,6 +203,17 @@ def review(name, path, base):
         banner("REVIEW BLOCKED")
         sys.exit("Commit task changes first so review includes them.")
     directory = Path(git(path, "rev-parse", "--absolute-git-dir"))
+    base_ref = "refs/heads/" + base
+    # Compare only the task's changes since it diverged, just like Codex.
+    diff = subprocess.run(["git", "diff", "--quiet", base_ref + "...HEAD", "--"], cwd=path)
+    if diff.returncode == 0:
+        banner("REVIEW SKIPPED | NO CHANGES")
+        print(f"No task changes to review against {base}.")
+        print("Run cx review before cx finish. The last saved report is unchanged.")
+        return
+    if diff.returncode != 1:
+        banner("REVIEW FAILED")
+        sys.exit(2)
     saved = directory / "cx-review.txt"
     print(f"Reviewing {name} against {base} ...", flush=True)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
@@ -178,7 +221,7 @@ def review(name, path, base):
         with tempfile.TemporaryFile() as log:
             try:
                 run = subprocess.run(
-                    ["codex", "exec", "review", "--base", "refs/heads/" + base,
+                    ["codex", "exec", "review", "--base", base_ref,
                      "--output-last-message", result],
                     cwd=path, stdout=log, stderr=subprocess.STDOUT,
                 )
@@ -219,6 +262,8 @@ def review(name, path, base):
 
 
 def main(args):
+    if len(args) == 4 and args[0] == "--run-task":
+        return run_task(Path(args[1]), args[2], args[3])
     if not args or args[0] in ("-h", "--help", "help"):
         print(__doc__)
         return

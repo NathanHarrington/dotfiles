@@ -24,7 +24,17 @@ Existing sibling tasks remain available at their original paths until cleanup.
 
 Run the same command again to focus a pane in that directory on this tmux
 server. If the pane is gone, it starts a new Codex chat in the same worktree.
-Ask Codex to commit the task changes, exit it, then return to the original shell.
+Exit Codex with Ctrl-D or `/exit`, then return to the original shell. When
+Codex exits successfully, cx runs `git add -A` and makes a local commit
+named `cx: TASK` on the task branch if there are changes. This includes
+edits, deletions and non-ignored new files, even ones you made outside
+Codex. Keep private files out of the worktree or ignore them before exiting.
+You can still make descriptive commits during a session.
+
+The automatic commit only applies to interactive sessions launched by
+`cx TASK`. A failed exit, changed branch or pending merge leaves the changes
+for you to inspect. If a commit fails, check `git status` in the task
+worktree, fix the problem and commit or reopen the task and exit again.
 
 ```sh
 cx review retention
@@ -33,7 +43,9 @@ cx cleanup
 ```
 
 - Review compares the task with its original local branch using `codex exec review`.
-  It prints up to five finding titles and a final banner. The exit status is 0 for
+  Run it before finish. If the task has no changes since the common ancestor,
+  cx prints `REVIEW SKIPPED`, preserves the last report and exits 0 without running Codex.
+  Otherwise it prints up to five finding titles and a final banner. The exit status is 0 for
   a clean review, 1 for findings or a blocked review, and 2 for an unclear or
   failed run. Use the printed path to read the full report. The latest report
   lives in the worktree’s Git metadata until cleanup. Review does not gate finish.

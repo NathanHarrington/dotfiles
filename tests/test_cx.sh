@@ -14,6 +14,12 @@ if [ "$#" -gt 0 ]; then
     printf '%s\n' "${REPORT-No findings.}" > "$6"
     exit "${STATUS-0}"
 fi
+case "${PWD##*/}" in
+    autosave|failure|switched|conflict)
+        touch ../ready
+        read -r || exit 0
+        exit 1 ;;
+esac
 exec sleep 90
 EOF
 chmod +x "$tmp/codex"
@@ -43,6 +49,10 @@ task="$PWD/.worktrees/alpha"
 test "$(server display-message -p -t project:alpha '#{pane_current_path}')" = "$task"
 "$cx" cleanup | grep 'Skipping alpha'
 server kill-window -t project:alpha
+"$cx" review alpha >"$tmp/out"
+grep -F 'REVIEW SKIPPED | NO CHANGES' "$tmp/out"
+report="$(git -C "$task" rev-parse --absolute-git-dir)/cx-review.txt"
+test ! -e "$report"
 echo test > "$task/file"
 if "$cx" review alpha >"$tmp/out" 2>&1; then exit 1; fi
 grep 'REVIEW BLOCKED' "$tmp/out"
@@ -72,6 +82,8 @@ check_review 'No findings.' 7 2 'REVIEW FAILED'
 touch "$task/cache"
 "$cx" finish alpha
 test -f file
+check_review 'Should not run' 0 0 'REVIEW SKIPPED | NO CHANGES'
+grep -F 'Unrecognized review text' "$report"
 "$cx" cleanup | grep 'ignored files'
 rm "$task/cache"
 "$cx" cleanup
@@ -85,5 +97,58 @@ test -f file
 # Previously created tasks remain discoverable at their old paths.
 git worktree move .worktrees/beta "$tmp/my repo-beta"
 "$cx" list | grep -F "$tmp/my repo-beta"
+"$cx" review beta | grep 'REVIEW SKIPPED | NO CHANGES'
+echo change > "$tmp/my repo-beta/task"
+git -C "$tmp/my repo-beta" add task
+git -C "$tmp/my repo-beta" commit -qm change
 "$cx" review beta | grep "REVIEW PASSED"
+
+launch() {
+    task="$PWD/.worktrees/$1"
+    "$cx" "$1"
+    for _ in {1..100}; do
+        if test -f .worktrees/ready; then
+            rm .worktrees/ready
+            return
+        fi
+        sleep .05
+    done
+    return 1
+}
+leave() {
+    server send-keys -t "project:$1" "$2"
+    for _ in {1..100}; do
+        if ! server list-windows -F '#{window_name}' | grep -Fxq "$1"; then return; fi
+        sleep .05
+    done
+    return 1
+}
+base=$(git rev-parse HEAD)
+launch autosave
+echo staged > "$task/new file"
+git -C "$task" add "new file"
+echo final > "$task/new file"
+rm "$task/file"
+touch "$task/cache" "$task/untracked"
+leave autosave C-d
+test "$(git show 'feature/autosave:new file')" = final
+test "$(git ls-tree --name-only feature/autosave)" = $'.gitignore\nnew file\nuntracked'
+test "$(git rev-parse HEAD)" = "$base"
+"$cx" review autosave | grep 'REVIEW PASSED'
+launch autosave
+leave autosave C-d
+test "$(git rev-parse feature/autosave^)" = "$base"
+"$cx" finish autosave
+for name in failure switched conflict; do
+    launch "$name"
+    touch "$task/pending"
+    key=C-d
+    case "$name" in
+        failure) key=Enter ;;
+        switched) git -C "$task" switch -qc unexpected ;;
+        conflict) git -C "$task" rev-parse HEAD > "$(git -C "$task" rev-parse --absolute-git-dir)/MERGE_HEAD" ;;
+    esac
+    leave "$name" "$key"
+    test "$(git -C "$task" status --porcelain)" = '?? pending'
+done
 echo PASS
