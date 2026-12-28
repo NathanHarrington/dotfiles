@@ -81,7 +81,10 @@ PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }printf \"\\e[1 q\""
 
 export PATH="$HOME/.npm-global/bin:$PATH"
 
-
+# Prefer commands shipped with the dotfiles checkout.
+if [[ -d "$HOME/projects/dotfiles/bin" && ":$PATH:" != *":$HOME/projects/dotfiles/bin:"* ]]; then
+    export PATH="$HOME/projects/dotfiles/bin:$PATH"
+fi
 
 # >>> login-greeting >>>
 case $- in

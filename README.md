@@ -153,6 +153,13 @@ cp .bashrc ~/.bashrc
 cp .vimrc ~/.vimrc
 cp .tmux.conf ~/.tmux.conf
 
+### Parallel Codex tasks
+
+The included Bash configuration adds `~/projects/dotfiles/bin` to PATH.
+Open a new Bash shell inside tmux and run `cx help` or start a task with
+`cx my-task` from a primary Git checkout. See [CX.md](CX.md) for requirements
+and the review, finish and cleanup workflow.
+
 ### Login greetings
 
 scripts/login-greeting.py is a standalone Python 3.9+ script containing all

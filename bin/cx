@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Run independent Codex tasks in Git worktrees.
+
+  cx TASK          Create or revisit a task in tmux
+  cx list          Show tasks for this repository
+  cx review TASK   Run Codex review against the original branch
+  cx finish TASK   Fast-forward the original checkout to the committed task
+  cx cleanup       Remove clean, merged, inactive task worktrees and branches
+
+Start tasks from the primary checkout. New tasks live in .worktrees/TASK.
+Commit your work and exit Codex before finishing. No command pushes changes.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+def output(*args, cwd=None):
+    return subprocess.check_output(args, cwd=cwd, text=True).rstrip("\n")
+
+
+def git(path, *args):
+    return output("git", *args, cwd=path)
+
+
+def branch(path):
+    return git(path, "branch", "--show-current")
+
+
+def dirty(path, ignored=False):
+    flags = ["--ignored=matching"] if ignored else []
+    return bool(git(path, "status", "--porcelain", "--untracked-files=all", *flags))
+
+
+def tasks(root):
+    # Only manage worktrees created by cx. Git removes the marker with the tree.
+    for entry in git(root, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        if not entry.startswith("worktree "):
+            continue
+        path = Path(entry.split("\0")[0][9:])
+        prefix = root.name + "-"
+        if path.parent == root / ".worktrees":
+            name = path.name
+        elif path.parent == root.parent and path.name.startswith(prefix):
+            # Keep existing sibling tasks available until cleanup.
+            name = path.name[len(prefix):]
+        else:
+            continue
+        if not path.is_dir() or path.is_symlink():
+            continue
+        if f"branch refs/heads/feature/{name}" not in entry.split("\0"):
+            continue
+        marker = Path(git(path, "rev-parse", "--absolute-git-dir")) / "cx-base"
+        if marker.is_file():
+            yield name, (path, marker.read_text().strip())
+
+
+def active(path):
+    if not os.getenv("TMUX"):
+        return None
+    for line in output("tmux", "list-panes", "-a", "-F",
+                       "#{pane_id} #{pane_current_path}").splitlines():
+        pane, _, directory = line.partition(" ")
+        if Path(directory).is_relative_to(path):
+            return pane
+    return None
+
+
+def task_directory(root):
+    directory = root / ".worktrees"
+    if directory.is_symlink() or git(root, "ls-files", "--", ".worktrees"):
+        sys.exit("Cannot use .worktrees because it is a symlink or contains tracked files.")
+    directory.mkdir(exist_ok=True)
+
+    # Keep the primary checkout clean without editing the project's .gitignore.
+    def ignored():
+        return subprocess.run(
+            ["git", "check-ignore", "-q", "--", ".worktrees/"], cwd=root
+        ).returncode == 0
+
+    if not ignored():
+        exclude = root / git(root, "rev-parse", "--git-path", "info/exclude")
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        rule = b"/.worktrees/"
+        if not exclude.exists() or rule not in exclude.read_bytes().splitlines():
+            with exclude.open("ab") as stream:
+                stream.write(b"\n" + rule + b"\n")
+        if not ignored():
+            sys.exit("Update .gitignore to ignore /.worktrees/ before starting a task.")
+    return directory
+
+
+def start(root, name, task):
+    if not os.getenv("TMUX"):
+        sys.exit("Run cx TASK inside the project's tmux session.")
+    codex = shutil.which("codex")
+    if not codex:
+        sys.exit("codex is missing from PATH")
+    if task:
+        path, _ = task
+        pane = active(path)
+        if pane:
+            local = output("tmux", "list-panes", "-s", "-F", "#{pane_id}")
+            if pane in local.splitlines():
+                subprocess.run(["tmux", "select-window", "-t", pane,
+                                ";", "select-pane", "-t", pane], check=True)
+            else:
+                subprocess.run(["tmux", "switch-client", "-t", pane], check=True)
+            return
+    else:
+        base = branch(root)
+        if not base or Path(git(".", "rev-parse", "--show-toplevel")) != root:
+            sys.exit("Start new tasks on a branch in the primary checkout.")
+        if dirty(root):
+            print("Starting from HEAD. Local edits stay in the primary checkout.")
+        path = task_directory(root) / name
+        if os.path.lexists(path):
+            sys.exit(f"Path already exists: {path}")
+        git(root, "worktree", "add", "-b", "feature/" + name, path, "HEAD")
+        marker = Path(git(path, "rev-parse", "--absolute-git-dir")) / "cx-base"
+        marker.write_text(base + "\n")
+    subprocess.run(["tmux", "new-window", "-n", name, "-c", path, "env", codex],
+                   check=True)
+
+
+def blocked(root, path, base, removing=False):
+    if branch(root) != base:
+        return f"switch the primary checkout to {base}"
+    if active(path) or Path.cwd().is_relative_to(path):
+        return "exit the task pane first"
+    if dirty(path, ignored=removing):
+        return "task has local changes" + (" or ignored files" if removing else "")
+    if dirty(root):
+        return "primary checkout has local changes"
+    return None
+
+
+def main(args):
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    cmd = args[0]
+    if len(args) != (2 if cmd in ("review", "finish") else 1):
+        sys.exit(__doc__)
+    name = args[-1]
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        sys.exit("Use letters, digits, hyphens or underscores for task names.")
+    root = Path(git(".", "worktree", "list", "--porcelain", "-z").split("\0")[0][9:])
+    known = dict(tasks(root))
+    if cmd == "list":
+        for key, (path, base) in known.items():
+            state = "modified" if dirty(path) else "clean"
+            print(f"{key}\tfeature/{key} -> {base}\t{state}\t{active(path) or '-'}\t{path}")
+        if not known:
+            print("No cx tasks.")
+    elif cmd == "cleanup":
+        if not os.getenv("TMUX"):
+            sys.exit("Run cleanup inside the project's tmux server to check active panes.")
+        for key, (path, base) in known.items():
+            reason = blocked(root, path, base, removing=True)
+            if not reason and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", git(path, "rev-parse", "HEAD"), "HEAD"],
+                cwd=root
+            ).returncode:
+                reason = "unmerged commits"
+            if reason:
+                print(f"Skipping {key}: {reason}")
+                continue
+            git(root, "worktree", "remove", path)
+            print(git(root, "branch", "-d", "feature/" + key))
+    elif cmd in ("review", "finish"):
+        if name not in known:
+            sys.exit(f"Unknown task {name}. Run cx list.")
+        path, base = known[name]
+        if cmd == "review":
+            if dirty(path):
+                sys.exit("Commit task changes first so review includes them.")
+            os.chdir(path)
+            os.execlp("codex", "codex", "review", "--base", "refs/heads/" + base)
+        reason = blocked(root, path, base)
+        if reason:
+            sys.exit(reason)
+        print(git(root, "merge", "--ff-only", "--no-overwrite-ignore", git(path, "rev-parse", "HEAD")))
+    else:
+        start(root, name, known.get(name))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
+    except OSError as exc:
+        sys.exit(str(exc))
