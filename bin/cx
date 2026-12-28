@@ -10,12 +10,14 @@
 Start tasks from the primary checkout. New tasks live in .worktrees/TASK.
 Commit your work and exit Codex before finishing. No command pushes changes.
 """
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def output(*args, cwd=None):
@@ -138,6 +140,84 @@ def blocked(root, path, base, removing=False):
     return None
 
 
+def review_result(report):
+    # Codex versions can return either a review object or a rendered report.
+    try:
+        data = json.loads(report)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        findings = data.get("findings")
+        if isinstance(findings, list) and findings:
+            return [str(item.get("title") or "Untitled finding") if isinstance(item, dict)
+                    else str(item) for item in findings]
+        if findings == [] and data.get("overall_correctness") == "patch is correct":
+            return []
+        return None
+    titles = [line.strip(" -*#\t") for line in report.splitlines()
+              if re.search(r"\[P[0-3]\]", line)]
+    if titles:
+        return titles
+    if re.match(r"(?i)^no (?:actionable )?findings[.!]?(?:\n|$)", report.strip("*# ")):
+        return []
+    return None
+
+
+def review(name, path, base):
+    def banner(message):
+        print(f"\n=== {message} | {name} ===", flush=True)
+
+    if dirty(path):
+        banner("REVIEW BLOCKED")
+        sys.exit("Commit task changes first so review includes them.")
+    directory = Path(git(path, "rev-parse", "--absolute-git-dir"))
+    saved = directory / "cx-review.txt"
+    print(f"Reviewing {name} against {base} ...", flush=True)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        result = Path(tmp) / "result"
+        with tempfile.TemporaryFile() as log:
+            try:
+                run = subprocess.run(
+                    ["codex", "exec", "review", "--base", "refs/heads/" + base,
+                     "--output-last-message", result],
+                    cwd=path, stdout=log, stderr=subprocess.STDOUT,
+                )
+            except KeyboardInterrupt:
+                banner("REVIEW INTERRUPTED")
+                sys.exit(130)
+            except OSError as error:
+                banner("REVIEW FAILED")
+                sys.exit(str(error))
+            report = result.read_text(errors="replace").strip() if result.exists() else ""
+            if run.returncode or not report:
+                banner("REVIEW FAILED")
+                log.seek(max(0, log.tell() - 4096))
+                lines = log.read().decode(errors="replace").strip().splitlines()
+                print(f"Codex exited with status {run.returncode}." if run.returncode
+                      else "Codex returned no review.")
+                for line in lines[-3:]:
+                    print(line[:180])
+                sys.exit(2)
+        result.chmod(0o600)
+        result.replace(saved)
+
+    titles = review_result(report)
+    if titles == []:
+        banner("REVIEW PASSED | NO FINDINGS")
+        return
+    if titles:
+        for title in titles[:5]:
+            print("  " + title[:150])
+        if len(titles) > 5:
+            print(f"  ... and {len(titles) - 5} more")
+    print(f"Full review: {saved}")
+    if titles is None:
+        banner("REVIEW UNCLEAR | READ REPORT")
+        sys.exit(2)
+    banner(f"REVIEW FOUND {len(titles)} ISSUE{'S' if len(titles) != 1 else ''}")
+    sys.exit(1)
+
+
 def main(args):
     if not args or args[0] in ("-h", "--help", "help"):
         print(__doc__)
@@ -176,10 +256,7 @@ def main(args):
             sys.exit(f"Unknown task {name}. Run cx list.")
         path, base = known[name]
         if cmd == "review":
-            if dirty(path):
-                sys.exit("Commit task changes first so review includes them.")
-            os.chdir(path)
-            os.execlp("codex", "codex", "review", "--base", "refs/heads/" + base)
+            return review(name, path, base)
         reason = blocked(root, path, base)
         if reason:
             sys.exit(reason)

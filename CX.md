@@ -32,7 +32,11 @@ cx finish retention
 cx cleanup
 ```
 
-- Review runs `codex review --base` against the original local branch.
+- Review compares the task with its original local branch using `codex exec review`.
+  It prints up to five finding titles and a final banner. The exit status is 0 for
+  a clean review, 1 for findings or a blocked review, and 2 for an unclear or
+  failed run. Use the printed path to read the full report. The latest report
+  lives in the worktree’s Git metadata until cleanup. Review does not gate finish.
 - Finish updates that branch locally by fast-forward only. It requires clean
   checkouts. If the branches diverged, merge the original branch into the task
   from its worktree, resolve conflicts, test and review again before finishing.
