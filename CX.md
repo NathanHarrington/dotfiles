@@ -45,9 +45,11 @@ cx cleanup
 - Review compares the task with its original local branch using `codex exec review`.
   Run it before finish. If the task has no changes since the common ancestor,
   cx prints `REVIEW SKIPPED`, preserves the last report and exits 0 without running Codex.
-  Otherwise it prints up to five finding titles and a final banner. The exit status is 0 for
-  a clean review, 1 for findings or a blocked review, and 2 for an unclear or
-  failed run. Use the printed path to read the full report. The latest report
+  Otherwise it prints up to five finding titles or a clean verdict. When cx
+  cannot classify the verdict, it shows up to 800 characters of the reviewer’s
+  explanation under `REVIEW SUMMARY`. The exit status is 0 for a clean review,
+  1 for findings or a blocked review, and 2 for a summary or failed run.
+  Use the printed path to read the full report. The latest report
   lives in the worktree’s Git metadata until cleanup. Review does not gate finish.
 - Finish updates that branch locally by fast-forward only. It requires clean
   checkouts. If the branches diverged, merge the original branch into the task

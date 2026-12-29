@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 
 def output(*args, cwd=None):
@@ -182,17 +183,20 @@ def review_result(report):
         findings = data.get("findings")
         if isinstance(findings, list) and findings:
             return [str(item.get("title") or "Untitled finding") if isinstance(item, dict)
-                    else str(item) for item in findings]
+                    else str(item) for item in findings], None
         if findings == [] and data.get("overall_correctness") == "patch is correct":
-            return []
-        return None
+            return [], None
+        explanation = data.get("overall_explanation")
+        if isinstance(explanation, str) and explanation.strip():
+            return None, explanation
+        return None, "The reviewer provided no explanation. See the full report for details."
     titles = [line.strip(" -*#\t") for line in report.splitlines()
               if re.search(r"\[P[0-3]\]", line)]
     if titles:
-        return titles
+        return titles, None
     if re.match(r"(?i)^no (?:actionable )?findings[.!]?(?:\n|$)", report.strip("*# ")):
-        return []
-    return None
+        return [], None
+    return None, report
 
 
 def review(name, path, base):
@@ -244,7 +248,7 @@ def review(name, path, base):
         result.chmod(0o600)
         result.replace(saved)
 
-    titles = review_result(report)
+    titles, summary = review_result(report)
     if titles == []:
         banner("REVIEW PASSED | NO FINDINGS")
         return
@@ -255,7 +259,8 @@ def review(name, path, base):
             print(f"  ... and {len(titles) - 5} more")
     print(f"Full review: {saved}")
     if titles is None:
-        banner("REVIEW UNCLEAR | READ REPORT")
+        banner("REVIEW SUMMARY")
+        print(textwrap.shorten(summary, width=800, placeholder="…"))
         sys.exit(2)
     banner(f"REVIEW FOUND {len(titles)} ISSUE{'S' if len(titles) != 1 else ''}")
     sys.exit(1)

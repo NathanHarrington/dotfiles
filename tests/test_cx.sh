@@ -75,7 +75,11 @@ if grep -F 'Long explanation' "$tmp/out"; then exit 1; fi
 grep -F 'Long explanation' "$(git -C "$task" rev-parse --absolute-git-dir)/cx-review.txt"
 check_review '{"findings":[{"title":"Fix ordering"}]}' 0 1 'REVIEW FOUND 1 ISSUE'
 check_review '{"findings":[],"overall_correctness":"patch is correct"}' 0 0 'REVIEW PASSED'
-check_review 'Unrecognized review text' 0 2 'REVIEW UNCLEAR'
+check_review 'All 78 tests passed.
+PostgreSQL could not start.' 0 2 'REVIEW SUMMARY'
+grep -Fx 'All 78 tests passed. PostgreSQL could not start.' "$tmp/out"
+check_review '{"findings":[],"overall_explanation":"Database checks were skipped."}' 0 2 'REVIEW SUMMARY'
+grep -Fx 'Database checks were skipped.' "$tmp/out"
 check_review '' 0 2 'REVIEW FAILED'
 check_review 'No findings.' 7 2 'REVIEW FAILED'
 "$cx" cleanup | grep 'unmerged commits'
@@ -83,7 +87,7 @@ touch "$task/cache"
 "$cx" finish alpha
 test -f file
 check_review 'Should not run' 0 0 'REVIEW SKIPPED | NO CHANGES'
-grep -F 'Unrecognized review text' "$report"
+grep -F 'Database checks were skipped.' "$report"
 "$cx" cleanup | grep 'ignored files'
 rm "$task/cache"
 "$cx" cleanup
