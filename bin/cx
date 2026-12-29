@@ -33,9 +33,37 @@ def branch(path):
     return git(path, "branch", "--show-current")
 
 
-def dirty(path, ignored=False):
-    flags = ["--ignored=matching"] if ignored else []
-    return bool(git(path, "status", "--porcelain", "--untracked-files=all", *flags))
+def dirty(path):
+    return bool(git(path, "status", "--porcelain", "--untracked-files=all"))
+
+
+def prepare_cleanup(root, path):
+    # Only discard ignored Python build artifacts. Keep unknown files in place.
+    entries = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all",
+         "--ignored=matching", "-z"], cwd=path
+    ).split(b"\0")
+    save_tmp = False
+    for entry in filter(None, entries):
+        if not entry.startswith(b"!! "):
+            return "task has local changes"
+        name = os.fsdecode(entry[3:])
+        if name.endswith("/") and not os.listdir(path / name):
+            continue
+        if name in (".venv/", ".pytest_cache/", ".ruff_cache/", "__pycache__/"):
+            continue
+        if name.endswith("/__pycache__/"):
+            continue
+        if name == "tmp/":
+            save_tmp = True
+            continue
+        return f"ignored files (including {name!r})"
+    if save_tmp:
+        directory = git(root, "rev-parse", "--absolute-git-dir")
+        backup = Path(tempfile.mkdtemp(prefix=f"cx-{path.name}-", dir=directory))
+        shutil.copytree(path / "tmp", backup / "tmp", symlinks=True)
+        print(f"Saved ignored tmp/ in {backup / 'tmp'}", flush=True)
+    return None
 
 
 def tasks(root):
@@ -161,13 +189,13 @@ def start(root, name, task):
                    check=True)
 
 
-def blocked(root, path, base, removing=False):
+def blocked(root, path, base):
     if branch(root) != base:
         return f"switch the primary checkout to {base}"
     if active(path) or Path.cwd().is_relative_to(path):
         return "exit the task pane first"
-    if dirty(path, ignored=removing):
-        return "task has local changes" + (" or ignored files" if removing else "")
+    if dirty(path):
+        return "task has local changes"
     if dirty(root):
         return "primary checkout has local changes"
     return None
@@ -290,12 +318,14 @@ def main(args):
         if not os.getenv("TMUX"):
             sys.exit("Run cleanup inside the project's tmux server to check active panes.")
         for key, (path, base) in known.items():
-            reason = blocked(root, path, base, removing=True)
+            reason = blocked(root, path, base)
             if not reason and subprocess.run(
                 ["git", "merge-base", "--is-ancestor", git(path, "rev-parse", "HEAD"), "HEAD"],
                 cwd=root
             ).returncode:
                 reason = "unmerged commits"
+            if not reason:
+                reason = prepare_cleanup(root, path)
             if reason:
                 print(f"Skipping {key}: {reason}")
                 continue

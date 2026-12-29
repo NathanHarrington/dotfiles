@@ -27,7 +27,7 @@ git init -q -b main "$tmp/my repo"
 cd "$tmp/my repo"
 git config user.name test
 git config user.email test@example.org
-echo cache > .gitignore
+printf '%s\n' cache .venv/ .pytest_cache/ .ruff_cache/ __pycache__/ tmp/ .env > .gitignore
 git add .
 git commit -qm init
 server new-session -d -s project 'sleep 90'
@@ -88,9 +88,24 @@ touch "$task/cache"
 test -f file
 check_review 'Should not run' 0 0 'REVIEW SKIPPED | NO CHANGES'
 grep -F 'Database checks were skipped.' "$report"
+mkdir -p "$task"/{.venv,.pytest_cache,.ruff_cache,tmp/review,src/__pycache__}
+touch "$task"/{.venv,.pytest_cache,.ruff_cache,src/__pycache__}/generated
+echo keep > "$task/tmp/review/local notes"
+ln -s "$tmp" "$task/tmp/link"
 "$cx" cleanup | grep 'ignored files'
 rm "$task/cache"
-"$cx" cleanup
+touch "$task/.env"
+"$cx" cleanup | grep '.env'
+test -f "$task/tmp/review/local notes"
+test -z "$(find .git -name 'cx-alpha-*')"
+rm "$task/.env"
+touch "$task/pending"
+"$cx" cleanup | grep 'local changes'
+rm "$task/pending"
+"$cx" cleanup > "$tmp/out"
+backup=$(sed -n 's/^Saved ignored tmp\/ in //p' "$tmp/out")
+test "$(cat "$backup/review/local notes")" = keep
+test -L "$backup/link"
 test ! -e "$task"
 test -d "$PWD/.worktrees/beta"
 if git show-ref --verify --quiet refs/heads/feature/alpha; then exit 1; fi

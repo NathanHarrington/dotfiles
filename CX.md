@@ -56,7 +56,12 @@ cx cleanup
   from its worktree, resolve conflicts, test and review again before finishing.
 - Cleanup scans **all** cx tasks for this repository. It removes worktrees and
   local task branches already included in the checked-out original branch,
-  including tasks with no new commits. It skips local changes and ignored files.
+  including tasks with no new commits. It skips local changes and untracked files.
+  Cleanup discards ignored top-level `.venv/`, `.pytest_cache/`, `.ruff_cache/`
+  and ignored `__pycache__/` directories. It copies an ignored top-level `tmp/`
+  to a private directory under the primary Git directory and prints the path.
+  Review and remove saved copies when no longer needed. Other ignored files
+  such as `.env` still block cleanup.
   Pane detection only covers the current tmux server and uses each pane's
   working directory. Close any other processes using the worktrees first.
 
