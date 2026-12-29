@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,73 @@ def task_directory(root):
     return directory
 
 
+def encryption_keys(root, revision):
+    # A locked clone can have attributes but no local filter configuration.
+    result = subprocess.run(
+        ["git", "grep", "-h", "filter=git-crypt", revision, "--", ":(glob)**/.gitattributes"],
+        cwd=root, stdout=subprocess.PIPE, text=True, errors="replace")
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Cannot check git-crypt attributes.")
+    keys = Path(git(root, "rev-parse", "--absolute-git-dir")) / "git-crypt/keys"
+    names = {key.name for key in keys.glob("*") if key.is_file()}
+    for line in result.stdout.splitlines():
+        if not line.lstrip().startswith("#"):
+            for field in line.split()[1:]:
+                if field == "filter=git-crypt":
+                    names.add("default")
+                elif re.fullmatch(r"filter=git-crypt-[A-Za-z0-9_-]+", field):
+                    names.add(field[len("filter=git-crypt-"):])
+    return [keys / name for name in sorted(names)]
+
+
+def check_keys(path, keys):
+    for key in keys:
+        name = key.name
+        driver = "git-crypt" + ("" if name == "default" else "-" + name)
+        required = subprocess.run(
+            ["git", "config", "--bool", "--get", f"filter.{driver}.required"],
+            cwd=path, stdout=subprocess.PIPE)
+        if not key.is_file() or required.stdout.strip() != b"true":
+            raise RuntimeError(f"Unlock git-crypt key {name} in the primary checkout first.")
+        # Fail before staging if Git would bypass the standard git-crypt driver.
+        options = [] if name == "default" else ["--key-name=" + name]
+        for action in ("clean", "smudge"):
+            setting = f"filter.{driver}.{action}"
+            command = shlex.split(git(path, "config", "--get", setting))
+            if not command or Path(command[0]).name != "git-crypt" or command[1:] != [action, *options]:
+                raise RuntimeError(f"Unexpected {setting}. Check git-crypt configuration.")
+        if git(path, "config", "--default", "", "--get", f"filter.{driver}.process"):
+            raise RuntimeError(f"Unexpected filter.{driver}.process.")
+
+
+def create_task(root, name, path, base):
+    revision = git(root, "rev-parse", "HEAD")
+    keys = encryption_keys(root, revision)
+    check_keys(root, keys)
+    ref = "feature/" + name
+    # Claim the branch separately so rollback never deletes a pre-existing branch.
+    git(root, "branch", ref, revision)
+    added = False
+    try:
+        flags = ["--no-checkout"] if keys else []
+        git(root, "worktree", "add", *flags, path, ref)
+        added = True
+        directory = Path(git(path, "rev-parse", "--absolute-git-dir"))
+        if keys:
+            # git-crypt resolves keys relative to this worktree's private Git dir.
+            local = directory / "git-crypt/keys"
+            local.mkdir(mode=0o700, parents=True)
+            for key in keys:
+                (local / key.name).symlink_to(key)
+            git(path, "restore", "--source=HEAD", "--staged", "--worktree", ":/")
+        (directory / "cx-base").write_text(base + "\n")
+    except BaseException:
+        if added:
+            git(root, "worktree", "remove", "--force", path)
+        git(root, "update-ref", "-d", "refs/heads/" + ref, revision)
+        raise
+
+
 def commit_task(root, name, path):
     if dict(tasks(root)).get(name, (None,))[0] != path:
         raise RuntimeError("The task worktree or branch changed.")
@@ -106,8 +174,19 @@ def commit_task(root, name, path):
             "MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD", "rebase-merge",
             "rebase-apply", "sequencer", "BISECT_START")) or git(path, "ls-files", "-u"):
         raise RuntimeError("Finish the pending Git operation first.")
+    keys = encryption_keys(root, git(path, "rev-parse", "HEAD"))
+    check_keys(path, keys)
+    for key in keys:
+        if not (git_dir / "git-crypt/keys" / key.name).samefile(key):
+            raise RuntimeError("Task git-crypt key changed.")
+    if keys and git(path, "status", "--porcelain", "--", ":(glob)**/.gitattributes"):
+        raise RuntimeError("Review and commit git-crypt attribute changes manually.")
     git(path, "add", "-A")
     if git(path, "diff", "--cached", "--name-only"):
+        if keys:
+            # Check actual staged blobs, including files staged outside cx.
+            subprocess.run(["git-crypt", "status", "-e"], cwd=path,
+                           stdout=subprocess.DEVNULL, check=True)
         print(git(path, "commit", "-m", "cx: " + name))
     if dirty(path):
         raise RuntimeError("Local changes remain after commit.")
@@ -120,7 +199,7 @@ def run_task(root, name, codex):
         sys.exit(result.returncode)
     try:
         commit_task(root, name, path)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         subprocess.run(["tmux", "display-message", "-d", "6000",
                         f"cx: check {name} before review. Auto-commit failed."])
@@ -153,9 +232,7 @@ def start(root, name, task):
         path = task_directory(root) / name
         if os.path.lexists(path):
             sys.exit(f"Path already exists: {path}")
-        git(root, "worktree", "add", "-b", "feature/" + name, path, "HEAD")
-        marker = Path(git(path, "rev-parse", "--absolute-git-dir")) / "cx-base"
-        marker.write_text(base + "\n")
+        create_task(root, name, path, base)
     subprocess.run(["tmux", "new-window", "-n", name, "-c", path,
                     sys.executable, Path(__file__).resolve(), "--run-task", root, name, codex],
                    check=True)
@@ -181,19 +258,22 @@ def review_result(report):
         data = None
     if isinstance(data, dict):
         findings = data.get("findings")
+        explanation = data.get("overall_explanation")
+        if not isinstance(explanation, str) or not explanation.strip():
+            explanation = None
         if isinstance(findings, list) and findings:
             return [str(item.get("title") or "Untitled finding") if isinstance(item, dict)
-                    else str(item) for item in findings], None
+                    else str(item) for item in findings], explanation
         if findings == [] and data.get("overall_correctness") == "patch is correct":
             return [], None
-        explanation = data.get("overall_explanation")
-        if isinstance(explanation, str) and explanation.strip():
+        if explanation:
             return None, explanation
         return None, "The reviewer provided no explanation. See the full report for details."
-    titles = [line.strip(" -*#\t") for line in report.splitlines()
-              if re.search(r"\[P[0-3]\]", line)]
+    titles = re.findall(r"(?m)^[ \t*#-]*(\[P[0-3]\][^\n]*)", report)
     if titles:
-        return titles, None
+        intro = report.partition(titles[0])[0].strip(" -*#\t\n")
+        intro = re.sub(r"(?i)(?:full )?review comments:$", "", intro).strip()
+        return titles, intro or None
     if re.match(r"(?i)^no (?:actionable )?findings[.!]?(?:\n|$)", report.strip("*# ")):
         return [], None
     return None, report
@@ -253,17 +333,16 @@ def review(name, path, base):
         banner("REVIEW PASSED | NO FINDINGS")
         return
     if titles:
-        for title in titles[:5]:
-            print("  " + title[:150])
-        if len(titles) > 5:
-            print(f"  ... and {len(titles) - 5} more")
-    print(f"Full review: {saved}")
-    if titles is None:
+        banner(f"REVIEW FOUND {len(titles)} ISSUE{'S' if len(titles) != 1 else ''}")
+        if not summary:
+            # Some reviewers return only annotated findings, with no overview.
+            subjects = [re.sub(r"^\[P[0-3]\]\s*|\s+—\s+.*$", "", title) for title in titles]
+            summary = ". ".join(subject.rstrip(".") for subject in subjects) + "."
+    else:
         banner("REVIEW SUMMARY")
-        print(textwrap.shorten(summary, width=800, placeholder="…"))
-        sys.exit(2)
-    banner(f"REVIEW FOUND {len(titles)} ISSUE{'S' if len(titles) != 1 else ''}")
-    sys.exit(1)
+    print(textwrap.shorten(summary, width=800, placeholder="…"))
+    print(f"Full review: {saved}")
+    sys.exit(1 if titles else 2)
 
 
 def main(args):
@@ -320,5 +399,5 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)
-    except OSError as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         sys.exit(str(exc))
