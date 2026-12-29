@@ -22,6 +22,15 @@ When needed, cx adds `/.worktrees/` to the repository's local Git exclude
 file (`.git/info/exclude`). The project's tracked `.gitignore` stays unchanged.
 Existing sibling tasks remain available at their original paths until cleanup.
 
+For git-crypt repositories, unlock the primary checkout before starting a task.
+cx links the task's Git key files to the primary keys before checkout and
+checks the standard git-crypt filters before staging. It verifies staged
+encryption with `git-crypt status -e` before auto-committing. Changes to
+`.gitattributes` in encrypted tasks require manual review and commit.
+Each task holds decrypted files on disk until cleanup. Keep the primary
+checkout unlocked while tasks are open. If checkout fails, cx rolls back
+the branch it just created. Existing branches are left alone.
+
 Run the same command again to focus a pane in that directory on this tmux
 server. If the pane is gone, it starts a new Codex chat in the same worktree.
 Exit Codex with Ctrl-D or `/exit`, then return to the original shell. When
@@ -45,10 +54,10 @@ cx cleanup
 - Review compares the task with its original local branch using `codex exec review`.
   Run it before finish. If the task has no changes since the common ancestor,
   cx prints `REVIEW SKIPPED`, preserves the last report and exits 0 without running Codex.
-  Otherwise it prints up to five finding titles or a clean verdict. When cx
-  cannot classify the verdict, it shows up to 800 characters of the reviewer’s
-  explanation under `REVIEW SUMMARY`. The exit status is 0 for a clean review,
-  1 for findings or a blocked review, and 2 for a summary or failed run.
+  Otherwise it prints a clean verdict or one paragraph of up to 800 characters.
+  It prefers the reviewer’s explanation and falls back to the finding titles
+  without priority tags or source locations. The exit status is 0 for a clean
+  review, 1 for findings or a blocked review, and 2 for an unclear verdict or failed run.
   Use the printed path to read the full report. The latest report
   lives in the worktree’s Git metadata until cleanup. Review does not gate finish.
 - Finish updates that branch locally by fast-forward only. It requires clean

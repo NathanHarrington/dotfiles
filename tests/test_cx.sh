@@ -67,13 +67,23 @@ check_review() {
 }
 check_review 'No findings.' 0 0 'REVIEW PASSED'
 if grep -F 'verbose tool transcript' "$tmp/out"; then exit 1; fi
-check_review '[P1] Fix order filtering
+check_review '[P1] Fix order filtering — /example/orders.py:12
 Long explanation
 - [P2] Batch the queries' 0 1 'REVIEW FOUND 2 ISSUES'
-grep -F '[P1] Fix order filtering' "$tmp/out"
+grep -Fx 'Fix order filtering. Batch the queries.' "$tmp/out"
 if grep -F 'Long explanation' "$tmp/out"; then exit 1; fi
 grep -F 'Long explanation' "$(git -C "$task" rev-parse --absolute-git-dir)/cx-review.txt"
-check_review '{"findings":[{"title":"Fix ordering"}]}' 0 1 'REVIEW FOUND 1 ISSUE'
+check_review 'Filtering can hide valid orders.
+Results can also arrive late.
+
+Full review comments:
+- [P1] Fix filtering — /example/orders.py:12
+  Long explanation' 0 1 'REVIEW FOUND 1 ISSUE'
+grep -Fx 'Filtering can hide valid orders. Results can also arrive late.' "$tmp/out"
+if grep -F 'Fix filtering' "$tmp/out"; then exit 1; fi
+check_review '{"findings":[{"title":"Fix ordering"}],"overall_explanation":"Orders appear out of sequence."}' 0 1 'REVIEW FOUND 1 ISSUE'
+grep -Fx 'Orders appear out of sequence.' "$tmp/out"
+grep -F 'Fix ordering' "$report"
 check_review '{"findings":[],"overall_correctness":"patch is correct"}' 0 0 'REVIEW PASSED'
 check_review 'All 78 tests passed.
 PostgreSQL could not start.' 0 2 'REVIEW SUMMARY'
@@ -170,4 +180,64 @@ for name in failure switched conflict; do
     leave "$name" "$key"
     test "$(git -C "$task" status --porcelain)" = '?? pending'
 done
+if command -v git-crypt >/dev/null; then
+    git init -q -b main "$tmp/encrypted repo"
+    cd "$tmp/encrypted repo"
+    git config user.name test
+    git config user.email test@example.org
+    git-crypt init
+    git-crypt init -k extra
+    printf '%s\n' '* filter=git-crypt diff=git-crypt' '.gitattributes !filter !diff' \
+        'second filter=git-crypt-extra diff=git-crypt-extra' > .gitattributes
+    echo original > secret
+    echo another > second
+    git add .
+    git commit -qm encrypted
+    git branch feature/existing
+    if "$cx" existing; then exit 1; fi
+    test "$(git rev-parse feature/existing)" = "$(git rev-parse HEAD)"
+    mv .git/git-crypt/keys/default "$tmp/key"
+    if "$cx" locked; then exit 1; fi
+    test -z "$(git branch --list feature/locked)"
+    # A valid but unrelated key causes checkout to fail after worktree creation.
+    git-crypt keygen "$tmp/wrong-key"
+    cp "$tmp/wrong-key" .git/git-crypt/keys/default
+    if "$cx" broken; then exit 1; fi
+    mv "$tmp/key" .git/git-crypt/keys/default
+    test ! -e .worktrees/broken
+    test -z "$(git branch --list feature/broken)"
+    test "$(git worktree list | wc -l)" = 1
+    launch autosave
+    test "$(cat "$task/secret")" = original
+    test "$(cat "$task/second")" = another
+    keys="$(git -C "$task" rev-parse --absolute-git-dir)/git-crypt/keys"
+    test -L "$keys/default"
+    test "$keys/default" -ef .git/git-crypt/keys/default
+    echo changed > "$task/secret"
+    leave autosave C-d
+    git show feature/autosave:secret | grep -aq GITCRYPT
+    "$cx" finish autosave
+    test "$(cat secret)" = changed
+    "$cx" cleanup
+    test ! -e "$task"
+    test -f .git/git-crypt/keys/default
+    launch failure
+    echo private > "$task/new"
+    clean=$(git config filter.git-crypt.clean)
+    git config filter.git-crypt.clean cat
+    leave failure C-d
+    test "$(git rev-parse feature/failure)" = "$(git rev-parse HEAD)"
+    test -f "$task/new"
+    git -C "$task" diff --cached --quiet
+    launch failure
+    git -C "$task" add new
+    # Keep git add -A from transparently repairing the staged plaintext.
+    git -C "$task" update-index --assume-unchanged new
+    git config filter.git-crypt.clean "$clean"
+    test "$(git -C "$task" show :new)" = private
+    leave failure C-d
+    test "$(git rev-parse feature/failure)" = "$(git rev-parse HEAD)"
+else
+    echo "SKIP encrypted worktrees (git-crypt unavailable)"
+fi
 echo PASS
