@@ -114,6 +114,19 @@ class GreetingTests(unittest.TestCase):
         after = {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
 
+    def test_console_palette_stays_out_of_ssh_greetings(self):
+        source = (ROOT / '.bashrc').read_text()
+        palette = source[source.index('# Set console colors'):source.index('# Force blinking block')]
+        self.env.pop('DISPLAY', None)
+        for term in ('xterm-kitty', 'xterm-256color', 'linux'):
+            with self.subTest(term=term):
+                self.env['TERM'] = term
+                output = self.terminal(['/bin/bash', '--norc', '-c', 'exec 0<&1\n' + palette])
+                if term == 'linux':
+                    self.assertIn('\x1b]P0000000', output)
+                else:
+                    self.assertEqual(output, '')
+
     def test_bashrc_passes_its_manual_selection(self):
         program = self.home / '.local' / 'bin' / 'login-greeting'
         program.parent.mkdir(parents=True)

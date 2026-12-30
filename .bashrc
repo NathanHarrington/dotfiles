@@ -64,7 +64,8 @@ eval "$(starship init bash)"
 export PIPENV_VERBOSITY=-1
 
 # Set console colors: bright green text on black background (for framebuffer console)
-if [ "$TERM" = "linux" ] || [ -t 0 ] && [ -z "$DISPLAY" ]; then
+# SSH sessions can also lack DISPLAY. Kitty reads these codes as an unterminated OSC.
+if [ "${TERM:-}" = "linux" ] && [ -t 1 ]; then
     # Set bright green foreground, black background using console escape sequences
     printf '\033]P0000000'  # Black background
     printf ']P200ff00'  # Bright green palette slot
