@@ -65,7 +65,7 @@ print_header() {
 print_icon_header() {
     printf 'Each preview uses the prompt shape: icon  hostname #\n'
     printf 'This list favors Nerd Font private glyphs because standard emoji animals\n'
-    printf 'do not render reliably in this alacritty/font fallback path.\n'
+    printf 'do not render reliably in all terminal fonts.\n'
     printf 'Copy the chosen glyph into a host prompt under starship_prompts/:\n'
     printf '  format = "$directory$git_branch$git_status\\n[GLYPH](bold green)  $hostname$character$python$custom"\n\n'
 }

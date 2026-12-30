@@ -40,7 +40,7 @@ Accept all defaults, after the install has complete, reboot the system.
 
 # Basic development environment
 dnf -y install make automake gcc gcc-c++ kernel-devel cmake
-dnf -y install git autossh tmux alacritty patch unzip
+dnf -y install git autossh tmux kitty patch unzip
 dnf -y install redhat-rpm-config python-devel xsetroot
 dnf -y install parcellite vim vim-X11 ncdu sox eza xautolock xset
 dnf -y install bat ripgrep shutter xss-lock trash-cli
@@ -54,7 +54,7 @@ curl -fL -o /tmp/NerdFontsSymbolsOnly.zip https://github.com/ryanoasis/nerd-font
 unzip -o /tmp/NerdFontsSymbolsOnly.zip -d ~/.local/share/fonts/NerdFonts/SymbolsOnly
 cp ~/.local/share/fonts/NerdFonts/SymbolsOnly/10-nerd-font-symbols.conf ~/.config/fontconfig/conf.d/
 fc-cache -fv ~/.local/share/fonts
-# Restart alacritty after changing fonts.
+# Restart Kitty after changing fonts.
 
 # start parcellite,
 Activate the parcellite config interface by pressing ctrl+alt+p
@@ -120,9 +120,12 @@ select “Automatically copy screenshot to clipboard”, then close Preferences.
 Log out and back in to apply the i3 shortcuts and start Shutter in the background.
 Print Screen captures the desktop. Super+Print Screen lets you select a window.
 
-### Alacritty configuration
-mkdir -p ~/.config/alacritty
-cp ~/projects/dotfiles/alacritty.toml ~/.config/alacritty/alacritty.toml
+### Kitty configuration
+mkdir -p ~/.config/kitty
+cp ~/projects/dotfiles/kitty.conf ~/.config/kitty/kitty.conf
+
+# The tmux config below enables graphics for fullscreen Codex in Kitty.
+# It allows terminal escape sequences through even from hidden panes.
 
 ### Bat theme
 The Phosphor Green theme uses bright green body text on black, with softer
@@ -338,10 +341,6 @@ Now that the backup script is in place and the email is in place,
 temporarily change the crontab times to verify everything backs up
 correctly.
        
-### Terminal configuration
-Base terminal for i3wm is xfce, leave that untouched. 
-Use alacritty already configured above.
-
 ### Keynav configuration
 Clone the repository: https://github.com/NathanHarrington/keynav
 # As of fc41, the fc31 branch is still functional.
